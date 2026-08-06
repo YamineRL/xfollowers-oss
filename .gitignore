@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+cookies.json
+xfollowing.db*
+demo.db*
+unfollow_log.md
+demo_log.md
+state/
+dist/
+*.egg-info/
+.DS_Store
