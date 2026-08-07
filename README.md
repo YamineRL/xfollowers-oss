@@ -124,6 +124,7 @@ uv run xfollowers backups --diff # diff the two most recent backups
 uv run xfollowers export -o followers.csv   # CSV export
 uv run xfollowers stats          # counters, last sync, settings
 uv run xfollowers setup          # (re)enter cookies
+uv run xfollowers setup --browser --browser-path /path/to/browser  # pick the browser
 uv run xfollowers run --demo     # safe practice run
 ```
 
@@ -154,11 +155,21 @@ Queued actions do nothing until you press `s`. Syncing is always read-only.
 | Needs | `cookies.json` from `setup` | A Chromium-family browser with a debug port |
 | Speed | Faster, headless | Slower (has to scroll the page) |
 | Data | Full profiles, numeric ids, follower counts | Handle, name, bio only |
-| Best for | Everything | When you'd rather not export cookies |
+| Robustness | Can be blocked by Cloudflare on some networks | Can break if X changes its markup |
+| Best for | Everything, when it isn't blocked | When the API is blocked, or you'd rather not export cookies |
 
 Pilot mode is **read-only** — it only ever scrolls and reads. Actions always go
 through the API, so an account first seen in pilot mode needs one API sync before
 it can be actioned (it has no numeric id yet).
+
+Two things to know about pilot syncs:
+
+- It stops after 5 scrolls that surface no new rows. On a long list that X is
+  lazy-loading slowly, a sync can end early — which is exactly what the guards in
+  [Why it won't cry wolf](#why-it-wont-cry-wolf) are for. A short fetch is never
+  recorded as people unfollowing you.
+- Rows are keyed by handle rather than numeric id, so if someone changes their
+  handle between syncs they look like one departure and one arrival.
 
 ## Files
 
@@ -171,6 +182,51 @@ it can be actioned (it has no numeric id yet).
 
 All are gitignored. They land in whatever directory you run the command from, so
 pick one and stick with it — that's where your history lives.
+
+## Troubleshooting
+
+### `cannot connect to <browser> at http://127.0.0.1:9222`
+
+The browser has to be started *with* the debug port, and one that is already
+running silently ignores the flag. Quit it completely — Cmd-Q, closing the window
+is not enough — then re-run; the tool relaunches it for you.
+
+If it is already running with the port open and you still see this, it may simply
+be slow to attach: a window with dozens of tabs takes a while. The tool waits 30s.
+Check the port is live:
+
+```bash
+curl -s http://127.0.0.1:9222/json/version
+```
+
+### `verification failed: blocked by Cloudflare ...`
+
+x.com sits behind Cloudflare, which fingerprints clients by far more than their
+User-Agent. On some networks and sessions the request is blocked before it ever
+reaches X's API. **This does not mean your cookies are wrong.**
+
+Use pilot mode, which reads the page inside your real browser and is unaffected:
+
+```bash
+uv run xfollowers sync --pilot
+uv run xfollowers run --pilot
+```
+
+`setup --browser` detects this case, saves your handle from the browser, and points
+you at the same thing.
+
+### `cannot identify your account`
+
+Your user id is read from the `twid` cookie. If a session doesn't set it, run plain
+`uv run xfollowers setup` and type your @handle when prompted.
+
+### No browser found
+
+Auto-detection covers Brave, Chrome, Chromium and Edge. Anything else, name it:
+
+```bash
+uv run xfollowers setup --browser --browser-path "/path/to/browser"
+```
 
 ## Safety
 
