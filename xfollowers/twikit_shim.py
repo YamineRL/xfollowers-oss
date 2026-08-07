@@ -7,6 +7,9 @@ X changed three things upstream (twikit is unmaintained since 2025):
    resolve our own user via the `twid` cookie or UserByScreenName instead.
 3. User `legacy` objects dropped fields (e.g. withheld_in_countries) -> prefill
    missing keys before twikit parses them.
+
+We also stash the raw payload on each User as `_raw`, because twikit discards it
+and the relationship flags we need (`following`, `followed_by`) live only there.
 """
 from __future__ import annotations
 
@@ -58,5 +61,7 @@ def apply() -> None:
                 if isinstance(desc, dict):
                     desc.setdefault("urls", [])
         orig_init(self, client, data)
+        # twikit throws `data` away; keep it so callers can read relationship flags.
+        self._raw = data
 
     user_mod.User.__init__ = tolerant_init

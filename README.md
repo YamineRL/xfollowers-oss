@@ -1,183 +1,214 @@
-# XFollowing
+# XFollowers
 
-Batch-unfollow tool for X (Twitter) with a keyboard-driven TUI. It works against
-your real logged-in session via cookies, paces itself with random delays, enforces
-a daily cap, and writes a human-readable log of every account and bio it touches.
+Back up your X (Twitter) follower list and see exactly who unfollowed you between
+syncs. Keyboard-driven TUI, local SQLite + JSON backups, no API key needed — it
+works against your real logged-in session via cookies.
 
-> **Read the safety note at the bottom before unfollowing thousands of accounts.**
+Forked from [XFollowing](https://github.com/YamineRL/xfollowing-oss), which does
+the opposite job (batch-unfollowing the people *you* follow).
+
+## What it does
+
+Run `xfollowers sync` whenever you like. Each sync:
+
+1. walks your full follower list,
+2. writes a timestamped JSON backup of it,
+3. diffs it against the previous state, and
+4. tells you who's new and who left — with the bio and how long they'd followed you.
+
+Nothing is ever deleted from the local DB. Someone who unfollows you stays on
+record forever, with the date they arrived and the date they left.
 
 ## Features
 
-- TUI table of everyone you follow: handle, name, follower count, bio preview, status.
-- Side panel showing the full bio of the highlighted account.
-- Auto-run mode: unfollows one account at a time with a random delay between each.
-- **Unfollow-by-default workflow:** every fetched account starts queued to unfollow;
-  you mark the ones you want to keep (`x`), then let it run.
-- Manual controls: unfollow / keep / un-keep the highlighted row.
-- **Daily cap** you set (hard-stops the run when reached).
-- **Search** across handle, name, and bio.
-- View switcher: to unfollow / keeping / unfollowed.
-- State persisted in SQLite (`xfollowing.db`) — safe to quit and resume.
-- Human-readable log (`unfollow_log.md`) with every account + bio processed.
+- **Follower backups.** One `snapshots/followers-<timestamp>.json` per sync, never
+  rewritten. Portable, diffable, and independent of the SQLite DB.
+- **Unfollower detection.** A dedicated view listing everyone who left, newest first.
+- **Mutual detection.** Shows whether you follow each follower back, so you can find
+  the accounts you follow who never followed you.
+- **Boomerang tracking.** If someone leaves and comes back, it counts.
+- **Search** across handle, name, and bio; sort by recency, age, follower count, or handle.
+- **Optional actions.** Queue an unfollow, a block, or a "remove follower", then let
+  it work through the queue with random delays and a daily cap.
+- **Human-readable log** (`followers_log.md`) of every gain, loss, and action.
+
+### Why it won't cry wolf
+
+The hard part of a follower tracker isn't the diff, it's *not lying to you* when the
+fetch goes wrong. A truncated page looks exactly like a thousand people unfollowing
+at once. Three guards:
+
+- **Completeness check.** If the walk is cut short — network error, rate limit — the
+  sync is marked partial and **no** unfollowers are recorded that round. The backup
+  is still written, flagged `"complete": false`.
+- **Quality Filter detection.** X can silently hide part of your follower list. When
+  that happens the sync is treated as partial rather than reporting the hidden
+  accounts as losses.
+- **Mass-loss guard.** If a sync claims more than 25% of your known followers vanished
+  at once, it refuses to record it and asks you to confirm. Override with `--force`,
+  or tune it: `max_loss_ratio` in the settings table.
 
 ## Install
 
-Requires Python 3.11+. Install straight from this repo:
+Requires Python 3.11+.
 
 ```bash
-uv tool install git+https://github.com/YamineRL/xfollowing-oss.git
+uv tool install git+https://github.com/YamineRL/xfollowers-oss.git
 ```
 
 or with pipx:
 
 ```bash
-pipx install git+https://github.com/YamineRL/xfollowing-oss.git
+pipx install git+https://github.com/YamineRL/xfollowers-oss.git
 ```
 
-Prefer running from source? Clone the repo, then `uv sync` and prefix every
-`xfollow` command below with `uv run`.
+Running from source? Clone, `uv sync`, and prefix every command with `uv run`.
 
 ## Setup
 
-### 1. Save your session cookies
+You need two cookies from a browser logged into X: `auth_token` and `ct0`.
 
-You need two cookies from a browser where you are logged into X: `auth_token` and `ct0`.
-
-**Easy way — let the tool read them from Chrome:**
+**Easy way — read them from your browser:**
 
 ```bash
-uv run xfollow setup --browser
+uv run xfollowers setup --browser
 ```
 
-This connects to Chrome over its debug port, reads the X cookies, and verifies the
-session. If Chrome isn't running with a debug port, the tool relaunches it for you
-(or start it yourself: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
---remote-debugging-port=9222`). Make sure you're logged into x.com in that window.
+This connects to your browser over its debug port, reads the X cookies, and verifies
+the session. Brave, Chrome, Chromium, and Edge are auto-detected in that order; point
+it somewhere specific with `--browser-path`.
+
+The browser must be started with the debug port open, and one that is **already
+running ignores the flag** — so quit it completely first (Cmd-Q, not just closing the
+window), then re-run. Or start it yourself:
+
+```bash
+"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" --remote-debugging-port=9222
+```
+
+Make sure you're logged into x.com in that window.
 
 **Manual way:**
 
-1. Log in to https://x.com in Chrome/Firefox.
-2. Open DevTools → **Application** (Chrome) or **Storage** (Firefox) → **Cookies** → `https://x.com`.
-3. Copy the values of `auth_token` and `ct0`.
-4. Run:
+1. Log in to https://x.com in your browser.
+2. DevTools → **Application** (Chrome) or **Storage** (Firefox) → **Cookies** → `https://x.com`.
+3. Copy `auth_token` and `ct0`.
+4. Run `uv run xfollowers setup` and paste both when prompted (input is hidden).
+
+Then take your first backup:
 
 ```bash
-uv run xfollow setup
+uv run xfollowers sync
 ```
 
-Paste both values when prompted (input is hidden). The tool saves them to `cookies.json`
-(chmod 600), verifies the session, and prints the account it authenticated as.
+The first sync has nothing to compare against, so everyone counts as new. The
+*second* one is where unfollowers start showing up.
 
-### 2. Try it safely in demo mode first
-
-```bash
-uv run xfollow run --demo
-```
-
-This loads 250 fake accounts and lets you learn every keybinding with **no real
-unfollows**. Great way to get comfortable before pointing it at your account.
-
-## Two engines: API vs. pilot
-
-XFollowing can unfollow in two ways. Same TUI, same log, same daily cap.
-
-| | **API mode** (default) | **Pilot mode** (`--pilot`) |
-|---|---|---|
-| How | Calls X directly using your saved cookies | Drives your real Chrome window and clicks Unfollow |
-| Needs | `cookies.json` from `setup` | Chrome running with a debug port (`setup --browser`) |
-| Speed | Faster, headless | Slower (has to scroll & click in the page) |
-| Robustness | Stable API | Can break if X changes its markup |
-| Best for | Large batches | When you'd rather not export cookies, or API is limited |
-
-Start Chrome with a debug port once, then either engine works:
+Want to learn the TUI without touching your account first?
 
 ```bash
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9222
+uv run xfollowers run --demo
 ```
 
 ## Usage
 
 ```bash
-uv run xfollow               # open the TUI in API mode (fetches list on first run)
-uv run xfollow run --pilot   # open the TUI in pilot mode (drives Chrome)
-uv run xfollow setup         # (re)enter cookies manually
-uv run xfollow setup --browser   # read cookies from Chrome automatically
-uv run xfollow fetch         # re-sync the following list (API mode)
-uv run xfollow fetch --pilot # re-sync by scrolling the page in Chrome
-uv run xfollow stats         # print counters, today's usage, and settings
-uv run xfollow run --demo    # safe practice run, no real unfollows
+uv run xfollowers                # open the TUI (syncs on first run)
+uv run xfollowers sync           # fetch followers, back up, print the diff
+uv run xfollowers sync --pilot   # sync by scrolling the page in your browser
+uv run xfollowers sync --force   # record losses even if the mass-loss guard trips
+uv run xfollowers lost           # list everyone who unfollowed you
+uv run xfollowers history        # every past sync with its gains/losses
+uv run xfollowers backups        # list JSON backups
+uv run xfollowers backups --diff # diff the two most recent backups
+uv run xfollowers export -o followers.csv   # CSV export
+uv run xfollowers stats          # counters, last sync, settings
+uv run xfollowers setup          # (re)enter cookies
+uv run xfollowers run --demo     # safe practice run
 ```
-
-The TUI auto-fetches your following list the first time it runs against an empty DB.
-Use `r` inside the TUI to re-fetch later.
 
 ### Keybindings
 
 | Key | Action |
 |-----|--------|
-| `s` | Start / pause the auto-run |
-| `u` | Unfollow the highlighted account |
-| `x` | Keep the highlighted account (stays followed, out of the queue) |
-| `a` | Un-keep (put them back in the unfollow queue) |
-| `r` | Fetch / refresh your following list from X |
-| `v` | Cycle view: to unfollow → keeping → unfollowed |
-| `c` | Set the daily cap |
-| `d` | Set the delay range (seconds, `min max`) |
+| `r` | Sync your follower list from X |
+| `v` | Cycle view: followers → new → unfollowed you → mutuals → not followed back → queued → acted on |
+| `o` | Cycle sort: recent / oldest / follower count / handle |
 | `/` | Focus search (esc clears and returns to the table) |
+| `u` | Queue an unfollow (only if you follow them) |
+| `b` | Queue a block |
+| `m` | Queue a "remove follower" (soft-block: they stop following, aren't told, aren't left blocked) |
+| `n` | Un-queue the highlighted account |
+| `s` | Start / pause working through the queue |
+| `c` | Set the daily action cap |
+| `d` | Set the delay range (seconds, `min max`) |
 | `q` | Quit |
+
+Queued actions do nothing until you press `s`. Syncing is always read-only.
+
+## Two engines: API vs. pilot
+
+| | **API mode** (default) | **Pilot mode** (`--pilot`) |
+|---|---|---|
+| How | Calls X directly using your saved cookies | Reads `x.com/<you>/followers` in your real browser window |
+| Needs | `cookies.json` from `setup` | A Chromium-family browser with a debug port |
+| Speed | Faster, headless | Slower (has to scroll the page) |
+| Data | Full profiles, numeric ids, follower counts | Handle, name, bio only |
+| Best for | Everything | When you'd rather not export cookies |
+
+Pilot mode is **read-only** — it only ever scrolls and reads. Actions always go
+through the API, so an account first seen in pilot mode needs one API sync before
+it can be actioned (it has no numeric id yet).
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `cookies.json` | Your X session cookies (**never commit**) |
-| `xfollowing.db` | SQLite state: accounts, statuses, daily counters |
-| `unfollow_log.md` | Human-readable log of every action + bios |
+| `xfollowers.db` | SQLite: followers, sync history, events, settings |
+| `snapshots/` | Timestamped JSON backups, one per sync |
+| `followers_log.md` | Human-readable log of gains, losses, and actions |
 
-All three are gitignored.
+All are gitignored. They land in whatever directory you run the command from, so
+pick one and stick with it — that's where your history lives.
 
 ## Safety
 
-Mass unfollowing can trip X's automation/spam detection and get the account
-temporarily limited or locked. This tool is deliberately conservative, but **you are
-responsible for how you use it.** Guidance:
+Syncing is read-only and safe to run often, though every sync walks your whole
+follower list, so once or twice a day is plenty. If you use the action queue:
 
-- **Keep the daily cap low.** The TUI refuses to set a cap above 400/day. Start at
-  50–150/day and spread the work over days, not hours.
-- **Keep the delays real.** The default 15–45s between unfollows mimics human pacing.
-  Don't drop it to 1s just to go faster.
-- **If you get rate-limited, stop.** The tool auto-pauses on X rate-limit or auth
-  errors. Wait a while (hours) before resuming.
-- The tool pauses automatically when it hits your daily cap, when the queue empties,
-  or after repeated errors.
+- **Keep the daily cap low.** The TUI refuses a cap above 400/day. Start at 50–150.
+- **Keep the delays real.** The default 15–45s between actions mimics human pacing.
+- **If you get rate-limited, stop.** The tool auto-pauses on rate-limit or auth
+  errors. Wait hours, not minutes, before resuming.
+- Blocking and removing are visible to the other person in different ways. A block
+  is permanent and obvious; a "remove follower" is silent but they can re-follow.
 
-The pacing defaults are stored in `xfollowing.db` and can be changed live with `c`
-and `d` in the TUI.
+Mass actions can trip X's automation detection and get your account limited. **You
+are responsible for how you use this.**
 
 ## How it works
 
-- `twikit` talks to X using your saved cookies (no app registration / API key needed).
-  Note: twikit is unmaintained and X changed three things it relied on; `xfollow/twikit_shim.py`
-  patches around them at runtime (transaction-id scraping, the removed v1.1 settings
-  endpoint, and brittle user-field parsing).
-- Your following list is cached locally so you can browse, search, mark keeps, and resume
-  without hammering X.
-- Unfollows go through X one at a time; each success is recorded in SQLite and the log.
-- On a re-fetch, accounts no longer in your following list are marked done so the
-  queue stays accurate.
+- `twikit` talks to X using your saved cookies (no app registration needed). twikit is
+  unmaintained and X changed things it relied on; `xfollowers/twikit_shim.py` patches
+  around them at runtime (transaction-id scraping, brittle user-field parsing) and
+  keeps the raw payload so we can read the `following` flag for mutual detection.
+- Pagination stops on X's terminal cursor rather than on an empty page, and dedupes
+  by id, so a repeated page can't inflate or hang the walk.
+- All the "did they really unfollow me?" logic lives in `xfollowers/sync.py`, so the
+  CLI and TUI can't disagree about it.
 
 ## Dev
 
 ```bash
-uv run python -m xfollow.cli stats   # run subcommands directly
+uv run python -m xfollowers stats
+uv run xfollowers run --demo     # TUI development without live credentials
 ```
-
-The demo mode (`--demo`) is also handy for TUI development without live credentials.
 
 ## License
 
-GPL-3.0 — see [LICENSE](LICENSE). Free to use and modify; distributed copies
-and modifications must stay under the same license.
+GPL-3.0 — see [LICENSE](LICENSE). Free to use and modify; distributed copies and
+modifications must stay under the same license.
 
 ---
 

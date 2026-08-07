@@ -2,10 +2,13 @@
 __pycache__/
 *.pyc
 cookies.json
-xfollowing.db*
+xfollowers.db*
 demo.db*
-unfollow_log.md
+followers_log.md
 demo_log.md
+snapshots/
+demo_snapshots/
+followers.csv
 state/
 dist/
 *.egg-info/
